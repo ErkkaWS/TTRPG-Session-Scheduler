@@ -4,7 +4,9 @@ Fighting against the TTRPG curse: a publicly shared, login-free
 availability calendar for TTRPG groups, including a Discord server
 bot that "motivates" players to mark their availability in the
 calendar and, of course, **ANNOUNCES** when a common session date is
-found! Built with the assistance of Claude (Anthropic).
+found! 
+
+Built with the assistance of Claude.
 
 > **Note:** every Firebase and hosting URL in this repo is a
 > placeholder. There is no login, so the URL itself is the only thing
