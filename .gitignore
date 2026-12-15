@@ -1,8 +1,12 @@
 # Secrets — never commit the filled-in version
 secrets.env
 
-# Local log file
+# Local runtime files created by check.py
 bot.log
+state.json
+data_snapshot.json
+backups/
+maintenance
 
 # Python
 __pycache__/

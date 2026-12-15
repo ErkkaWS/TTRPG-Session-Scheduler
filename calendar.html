@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
 <title>Session Scheduler</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Chakra+Petch:wght@700&family=Black+Ops+One&family=Orbitron:wght@600;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -143,7 +144,6 @@
   #calendarArea{flex:1;min-height:0;display:flex;flex-direction:column;opacity:0;transform:scale(.96);pointer-events:none;transition:opacity .55s ease,transform .55s ease;}
   #calendarArea.visible{opacity:1;transform:scale(1);pointer-events:auto;}
 
-  .topline{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--pink);letter-spacing:.04em;margin:0 0 4px 0;}
   #titleEl{
     font-family:'Orbitron',sans-serif;font-weight:800;font-size:22px;color:var(--ink);
     display:inline-block;align-self:flex-start;margin:0 0 10px 0;outline:none;border-bottom:1px dashed var(--border);padding-bottom:6px;
@@ -202,7 +202,6 @@
     .dots{gap:2px;}
     #titleEl{font-size:17px;max-width:calc(100% - 84px);}
     #leaveBtn{top:10px;right:10px;padding:6px 12px;font-size:11px;}
-    .topline{display:none;}
     .whoami{font-size:10.5px;margin-bottom:8px;}
     .day-entry{font-size:8.5px;padding:1px 4px;border-radius:3px;}
   }
@@ -221,7 +220,6 @@
   }
   #leaveBtn:hover{border-color:var(--pink);color:var(--pink);}
   @media (min-width:641px) and (max-height:780px){
-    .topline{display:none;}
     #titleEl{font-size:18px;margin-bottom:6px;}
     .whoami{margin-bottom:8px;}
     .month-nav{margin-bottom:8px;}
@@ -259,7 +257,6 @@
 
 <div class="app">
   <div id="calendarArea">
-    <p class="topline" id="toplineText"></p>
     <div id="titleEl" contenteditable="true" spellcheck="false"></div>
     <p class="whoami" id="whoamiLine"></p>
     <div class="month-nav">
@@ -292,10 +289,15 @@ const INTRO_TITLE = "YOUR GAME TITLE";
 // Small text under the big title (e.g. an edition, year, or short tagline)
 const INTRO_SUBTITLE = "YOUR EDITION / YEAR";
 
-// Date range the calendar covers
-const START_YEAR = 2026;
-const START_MONTH = 9;       // 0 = January ... 11 = December
-const NUMBER_OF_MONTHS = 15;
+// Rolling window: the calendar always shows the current month plus the
+// following months, MONTHS_SHOWN in total. It moves forward by itself
+// when a new month starts — no need to edit or redeploy anything.
+const MONTHS_SHOWN = 4;
+
+// Optional earliest month, e.g. when the campaign hasn't started yet.
+// [year, month] with month 0 = January ... 11 = December, or null to
+// always start from the current month. Example: [2027, 1] = February 2027.
+const MIN_START = null;
 
 // ============================================================
 // FIREBASE CONFIG — replace with your own project's values
@@ -309,17 +311,23 @@ const firebaseConfig = {
 };
 // ============================================================
 
-const MONTHS = [];
-for(let i = 0; i < NUMBER_OF_MONTHS; i++){
-  const d = new Date(START_YEAR, START_MONTH + i, 1);
-  const label = d.toLocaleString('en-US', { month: 'long', year: 'numeric' });
-  MONTHS.push([d.getFullYear(), d.getMonth(), label]);
-}
+const MONTHS = (()=>{
+  const now = new Date();
+  let start = now.getFullYear()*12 + now.getMonth();
+  if(MIN_START) start = Math.max(start, MIN_START[0]*12 + MIN_START[1]);
+  const out = [];
+  for(let i = 0; i < MONTHS_SHOWN; i++){
+    const d = new Date(Math.floor((start+i)/12), (start+i) % 12, 1);
+    const label = d.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    out.push([d.getFullYear(), d.getMonth(), label]);
+  }
+  return out;
+})();
 const WEEKDAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 
 let db = null;
 let myName = null;
-const COOLDOWN_MS_CLIENT = 15 * 60 * 1000; // Must match COOLDOWN_MS in check.py/check.js
+const COOLDOWN_MS_CLIENT = 15 * 60 * 1000; // Must match COOLDOWN_MS in check.py
 
 let calendarData = {};
 const monthsEl = document.getElementById('months');
@@ -334,7 +342,7 @@ function todayKey(){
   return dateKey(t.getFullYear(), t.getMonth(), t.getDate());
 }
 
-// Oletuksena näytetään kuluva kuukausi (rajattuna kalenterin alue-listaan)
+// Open on the current month (clamped to the months the calendar covers)
 function defaultMonthIndex(){
   const t = new Date();
   const i = MONTHS.findIndex(([y,m])=> y===t.getFullYear() && m===t.getMonth());
@@ -436,6 +444,7 @@ function onDayClick(key){
   else if(current === 'free') ref.set('busy');
   else ref.remove();
   db.ref('meta/last_editor').set(myName);
+  db.ref('meta/editors/' + myName).set(true);   // lets the bot name everyone who edited since the last recap
   db.ref('meta/last_edit_time').set(firebase.database.ServerValue.TIMESTAMP);
 }
 
@@ -447,7 +456,8 @@ function exitIntro(){
 }
 
 function joinAs(name){
-  myName = name.trim();
+  // Firebase keys can't contain . $ # [ ] / — strip them so writes never fail silently
+  myName = name.replace(/[.$#\[\]\/]/g, '').trim();
   if(!myName) return;
   document.getElementById('whoamiLine').innerHTML = `Signed in as: ${myName}  ·  Click a day to change your status (past days can't be edited)  ·  Changes save automatically`;
   exitIntro();
@@ -484,9 +494,6 @@ document.getElementById('nameInput').addEventListener('keydown', e=>{
 const titleEl = document.getElementById('titleEl');
 titleEl.textContent = CAMPAIGN_NAME;
 titleEl.addEventListener('blur', ()=>{ if(db) db.ref('title').set(titleEl.textContent.trim()); });
-
-document.getElementById('toplineText').textContent =
-  `// session scheduler — ${MONTHS[0][2]} to ${MONTHS[MONTHS.length-1][2]}`;
 
 function initFirebase(){
   if(firebaseConfig.apiKey.includes('YOUR_API_KEY_HERE')){

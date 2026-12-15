@@ -1,0 +1,26 @@
+{
+  "rules": {
+    ".read": true,
+    "data": {
+      "$date": {
+        "$name": {
+          ".write": true,
+          ".validate": "$date.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && $name.length <= 20 && (newData.val() === 'free' || newData.val() === 'busy')"
+        }
+      }
+    },
+    "meta": {
+      "last_edit_time": { ".write": true, ".validate": "newData.isNumber()" },
+      "last_notified_edit_time": { ".write": true, ".validate": "newData.isNumber()" },
+      "last_reminder_time": { ".write": true, ".validate": "newData.isNumber()" },
+      "last_editor": { ".write": true, ".validate": "newData.isString() && newData.val().length <= 20" },
+      "editors": {
+        "$name": { ".write": true, ".validate": "newData.val() === true && $name.length <= 20" }
+      }
+    },
+    "announced": {
+      "$date": { ".write": true, ".validate": "$date.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && newData.val() === true" }
+    },
+    "title": { ".write": true, ".validate": "newData.isString() && newData.val().length <= 80" }
+  }
+}

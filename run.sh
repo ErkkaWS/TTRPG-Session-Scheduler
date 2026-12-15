@@ -1,7 +1,8 @@
 #!/bin/sh
 # This file never contains any secrets — it loads secrets.env
 # (which you keep protected with chmod 600) and then runs the
-# actual check script.
+# actual check script. Arguments are passed on, so
+# `./run.sh backup` takes the weekly backup.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SECRETS_FILE="$SCRIPT_DIR/secrets.env"
@@ -20,4 +21,4 @@ fi
 
 . "$SECRETS_FILE"
 
-python3 "$SCRIPT_DIR/check.py"
+python3 "$SCRIPT_DIR/check.py" "$@"
