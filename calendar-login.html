@@ -1,0 +1,1153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Session Scheduler</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Chakra+Petch:wght@700&family=Black+Ops+One&family=Orbitron:wght@600;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<!-- Firebase SDK (compat build, no build tools needed) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+
+<style>
+  :root{
+    --bg:#0a0a0f;
+    --surface:#121218;
+    --surface-2:#1a1a22;
+    --border:#2a2a35;
+    --ink:#e8e6f0;
+    --ink-dim:#8b899c;
+    --pink:#ff2e88;
+    --cyan:#00e5ff;
+    --free-border:#2fd17d;
+    --free-bg:#173d2c;
+    --busy-border:#ff5470;
+    --busy-bg:#3d1a1e;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden;}
+
+  .scanlines{
+    position:fixed;inset:0;pointer-events:none;z-index:80;
+    background:repeating-linear-gradient(0deg,rgba(255,255,255,0.025) 0px,rgba(255,255,255,0.025) 1px,transparent 1px,transparent 3px);
+  }
+
+  /* ---------- INTRO SCREEN ---------- */
+  #introScreen{
+    position:fixed;inset:0;background:#000;z-index:100;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+    overflow:hidden;transition:opacity .65s ease, transform .65s ease;
+    padding:20px;text-align:center;
+  }
+  #introScreen.exiting{opacity:0;pointer-events:none;}
+
+  .intro-subtitle{
+    font-family:'JetBrains Mono',monospace;color:var(--free-border);letter-spacing:.25em;
+    font-size:clamp(16px,3vw,26px);opacity:0;transition:opacity .35s ease;
+  }
+  .intro-subtitle.show{opacity:1;}
+
+  .logo-wrap{position:relative;padding:6px 0;}
+  .noise-band{
+    position:absolute;left:-10%;right:-10%;top:22%;height:44%;z-index:0;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size:110px 110px;opacity:.22;mix-blend-mode:overlay;pointer-events:none;
+    animation:noiseMove .35s steps(2) infinite;
+  }
+  @keyframes noiseMove{0%{background-position:0 0;}100%{background-position:110px 55px;}}
+
+  .intro-title{
+    font-family:'Chakra Petch',sans-serif;font-weight:700;text-transform:uppercase;letter-spacing:.02em;
+    font-size:clamp(60px,15vw,136px);color:var(--pink);line-height:1;position:relative;z-index:1;
+    transform:skewX(-10deg);
+  }
+  .intro-title::before{color:#33bbff;clip-path:polygon(0% 0%,100% 0%,100% 38%,65% 38%,65% 55%,100% 55%,100% 100%,0% 100%,0% 62%,32% 62%,32% 45%,0% 45%);animation:glitchA 3.4s infinite steps(1);}
+  .intro-title::after{color:#39ff8a;clip-path:polygon(0 0,100% 0,100% 20%,50% 20%,50% 40%,100% 40%,100% 65%,0 65%,0 48%,45% 48%,45% 25%,0 25%);animation:glitchB 2.7s infinite steps(1);}
+  @keyframes glitchA{
+    0%{opacity:0;transform:translate(0,0);}
+    42%{opacity:0;transform:translate(0,0);}
+    44%{opacity:1;transform:translate(-9px,-3px);}
+    46%{opacity:1;transform:translate(6px,2px);}
+    48%{opacity:0;transform:translate(0,0);}
+    70%{opacity:0;transform:translate(0,0);}
+    72%{opacity:1;transform:translate(-6px,3px);}
+    74%{opacity:0;transform:translate(0,0);}
+    100%{opacity:0;transform:translate(0,0);}
+  }
+  @keyframes glitchB{
+    0%{opacity:0;transform:translate(0,0);}
+    29%{opacity:0;transform:translate(0,0);}
+    31%{opacity:1;transform:translate(8px,-2px);}
+    33%{opacity:1;transform:translate(-5px,1px);}
+    35%{opacity:0;transform:translate(0,0);}
+    60%{opacity:0;transform:translate(0,0);}
+    62%{opacity:1;transform:translate(7px,2px);}
+    64%{opacity:0;transform:translate(0,0);}
+    100%{opacity:0;transform:translate(0,0);}
+  }
+
+  .glitch{position:relative;display:inline-block;}
+  .glitch::before,.glitch::after{content:attr(data-text);position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;}
+
+  .campaign-name{
+    font-family:'Black Ops One',sans-serif;font-weight:400;text-transform:none;
+    font-size:clamp(26px,6vw,52px);color:#fff;position:relative;z-index:1;letter-spacing:.01em;
+    opacity:0;transform:translateY(10px);transition:opacity .5s ease,transform .5s ease;
+  }
+  .campaign-name.show{opacity:1;transform:translateY(0);}
+  .campaign-name::before{
+    color:var(--pink);-webkit-text-stroke:0;
+    clip-path:polygon(0% 10%,100% 10%,100% 30%,55% 30%,55% 45%,100% 45%,100% 70%,0% 70%,0% 55%,35% 55%,35% 40%,0% 40%);
+    animation:crtFlicker 2.4s infinite steps(1);
+  }
+  .campaign-name::after{
+    content:'';
+  }
+  @keyframes crtFlicker{
+    0%,100%{opacity:0;}
+    4%{opacity:.6;}6%{opacity:0;}
+    30%{opacity:0;}32%{opacity:.5;}34%{opacity:0;}
+    60%{opacity:0;}61%{opacity:.7;}63%{opacity:0;}
+    85%{opacity:0;}86%{opacity:.4;}88%{opacity:0;}
+  }
+
+  .intro-identity{
+    opacity:0;transition:opacity .5s ease;margin-top:10px;width:100%;
+    display:flex;flex-direction:column;align-items:center;text-align:center;
+  }
+  .intro-identity.show{opacity:1;}
+
+  .identity{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;}
+  .identity label{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink-dim);}
+  .identity input{
+    background:var(--surface-2);border:1px solid var(--border);color:var(--ink);
+    padding:9px 12px;border-radius:6px;font-family:'Inter',sans-serif;font-size:14px;outline:none;min-width:160px;
+  }
+  .identity input:focus{border-color:var(--cyan);}
+  .identity button{
+    background:var(--pink);color:#1a0510;border:none;padding:10px 18px;border-radius:6px;font-weight:600;cursor:pointer;font-size:14px;
+  }
+  .identity button:hover{background:#ff5aa3;}
+  .join-hint{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink-dim);margin:0 0 6px 0;}
+  .status-msg{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--ink-dim);margin-top:6px;min-height:14px;}
+  .warning{
+    background:var(--busy-bg);border:1px solid var(--busy-border);color:#ff8fa3;
+    padding:12px 14px;border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:12px;
+    margin:14px auto 0;max-width:420px;line-height:1.6;text-align:center;
+  }
+
+  /* ---------- CALENDAR AREA ---------- */
+  .app{max-width:1200px;margin:0 auto;padding:22px 30px 16px;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;}
+  #calendarArea{flex:1;min-height:0;display:flex;flex-direction:column;opacity:0;transform:scale(.96);pointer-events:none;transition:opacity .55s ease,transform .55s ease;}
+  #calendarArea.visible{opacity:1;transform:scale(1);pointer-events:auto;}
+
+  #titleEl{
+    font-family:'Orbitron',sans-serif;font-weight:800;font-size:22px;color:var(--ink);
+    display:inline-block;align-self:flex-start;margin:0 0 10px 0;outline:none;border-bottom:1px dashed var(--border);padding-bottom:6px;
+  }
+  .whoami{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--cyan);margin:0 0 12px 0;line-height:1.6;}
+  #months{flex:1;min-height:0;display:flex;flex-direction:column;}
+  .month{flex:1;min-height:0;display:flex;flex-direction:column;}
+  .month-nav{display:flex;align-items:center;gap:12px;margin:0 0 12px 0;}
+  .month-nav button{
+    background:var(--surface-2);color:var(--ink);border:1px solid var(--border);
+    width:44px;height:44px;border-radius:10px;font-size:16px;cursor:pointer;flex:none;
+    font-family:'JetBrains Mono',monospace;transition:border-color .12s ease,color .12s ease;
+  }
+  .month-nav button:hover:not(:disabled){border-color:var(--cyan);color:var(--cyan);}
+  .month-nav button:disabled{opacity:.3;cursor:default;}
+  #monthSelect{
+    background:var(--surface-2);color:var(--cyan);border:1px solid var(--border);border-radius:10px;
+    font-family:'Orbitron',sans-serif;font-size:24px;font-weight:600;padding:6px 12px;height:44px;
+    cursor:pointer;outline:none;min-width:0;
+  }
+  #monthSelect:focus,#monthSelect:hover{border-color:var(--cyan);}
+  #monthSelect option{background:var(--surface);color:var(--ink);font-family:'Inter',sans-serif;font-size:15px;}
+  .weekdays{display:grid;grid-template-columns:repeat(7,1fr);gap:10px;margin-bottom:6px;}
+  .weekdays span{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--ink-dim);text-align:center;}
+  .grid{display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(var(--rows,6),minmax(62px,1fr));gap:10px;flex:1;min-height:0;}
+  .day{
+    background:var(--surface);border:1px solid var(--border);border-radius:10px;min-height:0;contain:size;padding:8px 10px 6px;overflow:hidden;
+    cursor:pointer;position:relative;display:flex;flex-direction:column;justify-content:space-between;transition:border-color .12s ease;
+  }
+  .day:hover{border-color:var(--cyan);}
+  .day.empty{background:transparent;border:none;cursor:default;}
+  .day.empty:hover{border:none;}
+  .day.today{border-color:var(--pink);}
+  .day.past{cursor:default;opacity:.4;background:transparent;}
+  .day.past:hover{border-color:var(--border);}
+  .day .num{font-family:'JetBrains Mono',monospace;font-size:15px;color:var(--ink-dim);}
+  .dots{display:flex;flex-direction:row;flex-wrap:wrap;gap:3px;overflow:hidden;max-height:100%;}
+  .day-entry{
+    font-family:'JetBrains Mono',monospace;font-size:11px;line-height:1.3;
+    padding:2px 6px;border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;
+  }
+  .day-entry.free{background:var(--free-bg);color:var(--free-border);border:1px solid var(--free-border);}
+  .day-entry.busy{background:var(--busy-bg);color:var(--busy-border);border:1px solid var(--busy-border);}
+
+  @media (max-width:640px){
+    .app{padding:14px 12px 12px;}
+    .month-nav{gap:8px;margin-bottom:12px;}
+    .month-nav button{width:38px;height:38px;}
+    #monthSelect{font-size:16px;height:38px;padding:4px 8px;flex:1;}
+    .weekdays{gap:5px;margin-bottom:5px;}
+    .weekdays span{font-size:10.5px;}
+    .grid{gap:5px;}
+    .day{padding:5px 5px 4px;border-radius:6px;}
+    .grid{grid-template-rows:repeat(var(--rows,6),minmax(52px,1fr));}
+    .day .num{font-size:12px;}
+    .dots{gap:2px;}
+    #titleEl{font-size:17px;max-width:calc(100% - 84px);}
+    #leaveBtn{top:10px;right:10px;padding:6px 12px;font-size:11px;}
+    .whoami{font-size:10.5px;margin-bottom:8px;}
+    .day-entry{font-size:8.5px;padding:1px 4px;border-radius:3px;}
+  }
+  .legend{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px 22px;margin-top:12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--ink-dim);border-top:1px solid var(--border);padding-top:10px;}
+  .legend .item{display:flex;align-items:center;gap:8px;}
+  .swatch{width:13px;height:13px;border-radius:4px;flex:none;border:1px solid var(--border);}
+  .swatch.neutral{background:var(--surface-2);}
+  .swatch.free{background:var(--free-bg);border-color:var(--free-border);}
+  .swatch.busy{background:var(--busy-bg);border-color:var(--busy-border);}
+
+  #leaveBtn{
+    display:none;position:fixed;top:16px;right:16px;z-index:90;
+    background:var(--surface-2);color:var(--ink-dim);border:1px solid var(--border);
+    padding:8px 14px;border-radius:20px;font-family:'JetBrains Mono',monospace;font-size:12px;
+    cursor:pointer;
+  }
+  #leaveBtn:hover{border-color:var(--pink);color:var(--pink);}
+  @media (min-width:641px) and (max-height:780px){
+    #titleEl{font-size:18px;margin-bottom:6px;}
+    .whoami{margin-bottom:8px;}
+    .month-nav{margin-bottom:8px;}
+    .month-nav button,#monthSelect{height:38px;}
+    #monthSelect{font-size:20px;}
+    .grid{gap:7px;grid-template-rows:repeat(var(--rows,6),minmax(40px,1fr));}
+    .day{padding:5px 8px 4px;}
+    .day-entry{font-size:10px;padding:1px 5px;}
+    .dots{gap:2px;}
+    .legend{margin-top:8px;padding-top:8px;}
+  }
+
+  .day-entry.guest{border-style:dashed;font-style:italic;}
+
+  /* ---------- SIGN-IN ---------- */
+  .auth-panel{display:flex;flex-direction:column;align-items:center;gap:12px;width:100%;max-width:460px;}
+  .auth-panel .join-hint{margin:0;line-height:1.6;}
+  .hint-small{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--ink-dim);margin:0;line-height:1.6;max-width:420px;}
+  .hint-small.warn{color:#ffb86b;}
+  .btn{background:var(--pink);color:#1a0510;border:none;padding:10px 18px;border-radius:6px;font-weight:600;cursor:pointer;font-size:14px;font-family:'Inter',sans-serif;}
+  .btn:hover{background:#ff5aa3;}
+  .btn:disabled{opacity:.5;cursor:default;}
+  .btn.ghost{background:transparent;color:var(--ink-dim);border:1px solid var(--border);font-weight:500;}
+  .btn.ghost:hover{border-color:var(--cyan);color:var(--cyan);background:transparent;}
+  .btn.small{padding:6px 10px;font-size:12px;}
+  .btn.armed{background:var(--busy-border);color:#fff;}
+  .google-btn{display:inline-flex;align-items:center;gap:10px;background:#fff;color:#1f1f1f;border:none;border-radius:6px;padding:11px 20px;font-weight:600;font-size:14px;cursor:pointer;font-family:'Inter',sans-serif;}
+  .google-btn:hover{background:#e8e8e8;}
+  .google-btn svg{width:18px;height:18px;flex:none;}
+  .claim-row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;}
+  .claim-row input{background:var(--surface-2);border:1px solid var(--border);color:var(--ink);padding:9px 12px;border-radius:6px;font-size:14px;outline:none;min-width:180px;font-family:'Inter',sans-serif;}
+  .claim-row input:focus{border-color:var(--cyan);}
+  .uid-box{font-family:'JetBrains Mono',monospace;font-size:12px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--cyan);word-break:break-all;text-align:left;width:100%;line-height:1.6;user-select:all;}
+  .status-msg.err{color:#ff8fa3;}
+  .row-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;}
+
+  /* ---------- SESSION DATE + ADMIN PANEL ---------- */
+  .session-banner{font-family:'Orbitron',sans-serif;font-weight:600;font-size:14px;color:var(--pink);margin:0 0 8px 0;letter-spacing:.04em;}
+  .day.session{border-color:var(--pink);box-shadow:0 0 0 1px var(--pink) inset,0 0 12px rgba(255,46,136,.35);position:relative;}
+  .day.session::after{content:'★ GAME';position:absolute;top:6px;right:8px;font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--pink);}
+  @media (max-width:640px){ .day.session::after{content:'★';top:3px;right:4px;font-size:10px;} }
+  #adminBtn{display:none;position:fixed;top:16px;right:90px;z-index:90;background:var(--surface-2);color:var(--cyan);border:1px solid var(--border);padding:8px 14px;border-radius:20px;font-family:'JetBrains Mono',monospace;font-size:12px;cursor:pointer;}
+  #adminBtn:hover{border-color:var(--cyan);}
+  @media (max-width:640px){ #adminBtn{top:10px;right:80px;padding:6px 12px;font-size:11px;} }
+  #adminPanel{display:none;position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.78);overflow-y:auto;padding:20px 12px;}
+  #adminPanel.open{display:block;}
+  .admin-card{max-width:760px;margin:0 auto;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;}
+  .admin-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;}
+  .admin-head h2{font-family:'Orbitron',sans-serif;font-size:18px;margin:0;color:var(--cyan);}
+  .admin-card section{border-top:1px solid var(--border);padding:14px 0 6px;margin-top:12px;}
+  .admin-card h3{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--pink);margin:0 0 10px 0;}
+  .admin-card .small{font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--ink-dim);margin:6px 0;line-height:1.6;}
+  .admin-card .small.err{color:#ff8fa3;}
+  .admin-card .small.ok{color:var(--free-border);}
+  .admin-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  .admin-card input,.admin-card select{background:var(--surface-2);border:1px solid var(--border);color:var(--ink);padding:8px 10px;border-radius:6px;font-size:13px;outline:none;font-family:'Inter',sans-serif;color-scheme:dark;}
+  .admin-card input:focus,.admin-card select:focus{border-color:var(--cyan);}
+  #addEmail{flex:1;min-width:200px;}
+  #addDays{width:64px;}
+  .player-row{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px;}
+  .player-row .pmail{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink);word-break:break-all;flex:1 1 220px;}
+  .player-row .pname{color:var(--free-border);font-family:'JetBrains Mono',monospace;font-size:12px;}
+  .player-row .pname.none{color:var(--ink-dim);}
+  .tag{font-family:'JetBrains Mono',monospace;font-size:10px;padding:2px 6px;border-radius:4px;border:1px solid var(--border);color:var(--ink-dim);}
+  .tag.guest{color:#ffb86b;border-color:#ffb86b;}
+  .tag.old{color:var(--busy-border);border-color:var(--busy-border);}
+  .player-row .acts{display:flex;gap:6px;}
+  #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:150;background:var(--surface-2);border:1px solid var(--border);color:var(--ink);padding:10px 16px;border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:12px;max-width:90vw;display:none;}
+  #toast.err{border-color:var(--busy-border);color:#ff8fa3;}
+</style>
+</head>
+<body>
+<div class="scanlines"></div>
+
+<div id="introScreen">
+  <div class="logo-wrap">
+    <div class="noise-band"></div>
+    <div class="glitch intro-title" id="introTitle" data-text=""></div>
+    <div class="intro-subtitle" id="introSubtitle"></div>
+    <div class="glitch campaign-name" data-text="" id="introCampaignName"></div>
+  </div>
+  <div class="intro-identity" id="introIdentity">
+    <div class="auth-panel" id="authPanel"></div>
+    <p class="status-msg" id="statusMsg"></p>
+    <div id="warningBox"></div>
+  </div>
+</div>
+
+<div class="app">
+  <div id="calendarArea">
+    <div id="titleEl" contenteditable="false" spellcheck="false"></div>
+    <p class="session-banner" id="sessionBanner" hidden></p>
+    <p class="whoami" id="whoamiLine"></p>
+    <div class="month-nav">
+      <button id="prevMonth" aria-label="Previous month">◀</button>
+      <select id="monthSelect" aria-label="Select month"></select>
+      <button id="nextMonth" aria-label="Next month">▶</button>
+    </div>
+    <div id="months"></div>
+    <div class="legend">
+      <div class="item"><span class="swatch neutral"></span> No entry</div>
+      <div class="item"><span class="swatch free"></span> Free</div>
+      <div class="item"><span class="swatch busy"></span> Busy</div>
+    </div>
+  </div>
+</div>
+
+<button id="leaveBtn">Leave</button>
+<button id="adminBtn">Admin</button>
+<div id="toast" role="status"></div>
+<div id="adminPanel" role="dialog" aria-modal="true" aria-label="Admin">
+  <div class="admin-card">
+    <div class="admin-head"><h2>Admin</h2><button class="btn ghost small" id="adminClose">Close</button></div>
+
+    <section>
+      <h3>Session date</h3>
+      <p class="small" id="sessCurrent"></p>
+      <div class="admin-row">
+        <input type="date" id="sessInput">
+        <button class="btn" id="sessBtn">Confirm session date</button>
+        <button class="btn ghost small" id="sessClear">Remove confirmation</button>
+      </div>
+      <p class="small" id="sessMsg"></p>
+    </section>
+
+    <section>
+      <h3>Players</h3>
+      <p class="small" id="slotInfo"></p>
+      <div id="playerList"></div>
+      <p class="small" id="freeNames"></p>
+      <div class="admin-row"><button class="btn ghost small" id="regToggle">Registration</button></div>
+      <p class="small" id="playerMsg">Players join by signing in with Google and choosing a nickname that already exists in the calendar. Close registration once everyone is in.</p>
+    </section>
+
+    <section>
+      <h3>Guests</h3>
+      <p class="small">A guest's entries are only visible to you. The guest chooses their own nickname on first sign-in.</p>
+      <div id="guestList"></div>
+      <div class="admin-row" style="margin-top:12px">
+        <input type="email" id="addEmail" placeholder="guest@gmail.com" autocomplete="off">
+        <input type="number" id="addDays" min="1" max="90" value="7" aria-label="Valid for days"> days
+        <button class="btn" id="addBtn">Add guest</button>
+      </div>
+      <p class="small" id="addMsg">Enter the address exactly as it appears on the guest's Google account.</p>
+    </section>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// CUSTOMIZE THIS SECTION FOR YOUR CAMPAIGN
+// ============================================================
+
+// Shown in the intro animation and used as the default calendar title
+const CAMPAIGN_NAME = "YOUR CAMPAIGN NAME HERE";
+
+// Big glitch text at the top of the intro screen (e.g. your game system's name)
+const INTRO_TITLE = "YOUR GAME TITLE";
+
+// Small text under the big title (e.g. an edition, year, or short tagline)
+const INTRO_SUBTITLE = "YOUR EDITION / YEAR";
+
+// Rolling window: the calendar always shows the current month plus the
+// following months, MONTHS_SHOWN in total. It moves forward by itself
+// when a new month starts — no need to edit or redeploy anything.
+const MONTHS_SHOWN = 4;
+
+// Optional earliest month, e.g. when the campaign hasn't started yet.
+// [year, month] with month 0 = January ... 11 = December, or null to
+// always start from the current month. Example: [2027, 1] = February 2027.
+const MIN_START = null;
+
+// ============================================================
+// FIREBASE CONFIG — replace with your own project's values
+// (Firebase Console → Project settings → Your apps → SDK config)
+// ============================================================
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY_HERE",
+  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT_ID-default-rtdb.YOUR_REGION.firebasedatabase.app",
+  projectId: "YOUR_PROJECT_ID"
+};
+// ============================================================
+
+const MONTHS = (()=>{
+  const now = new Date();
+  let start = now.getFullYear()*12 + now.getMonth();
+  if(MIN_START) start = Math.max(start, MIN_START[0]*12 + MIN_START[1]);
+  const out = [];
+  for(let i = 0; i < MONTHS_SHOWN; i++){
+    const d = new Date(Math.floor((start+i)/12), (start+i) % 12, 1);
+    const label = d.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    out.push([d.getFullYear(), d.getMonth(), label]);
+  }
+  return out;
+})();
+const WEEKDAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+
+let db = null;
+let myName = null;
+const COOLDOWN_MS_CLIENT = 15 * 60 * 1000; // Must match COOLDOWN_MS in check.py
+
+let calendarData = {};
+let guestData = {};
+let sessionDate = null;
+const monthsEl = document.getElementById('months');
+const statusMsg = document.getElementById('statusMsg');
+const warningBox = document.getElementById('warningBox');
+
+function pad(n){ return n<10 ? '0'+n : ''+n; }
+function dateKey(y,m,d){ return `${y}-${pad(m+1)}-${pad(d)}`; }
+
+function todayKey(){
+  const t = new Date();
+  return dateKey(t.getFullYear(), t.getMonth(), t.getDate());
+}
+
+// Open on the current month (clamped to the months the calendar covers)
+function defaultMonthIndex(){
+  const t = new Date();
+  const i = MONTHS.findIndex(([y,m])=> y===t.getFullYear() && m===t.getMonth());
+  if(i >= 0) return i;
+  const first = MONTHS[0], last = MONTHS[MONTHS.length-1];
+  const nowVal = t.getFullYear()*12 + t.getMonth();
+  return nowVal < first[0]*12 + first[1] ? 0 : MONTHS.length-1;
+}
+let currentMonthIdx = defaultMonthIndex();
+
+const monthSelect = document.getElementById('monthSelect');
+const prevBtn = document.getElementById('prevMonth');
+const nextBtn = document.getElementById('nextMonth');
+MONTHS.forEach(([y,m,label],i)=>{
+  const o = document.createElement('option');
+  o.value = i; o.textContent = label;
+  monthSelect.appendChild(o);
+});
+
+function showMonth(idx){
+  currentMonthIdx = Math.max(0, Math.min(MONTHS.length-1, idx));
+  monthSelect.value = currentMonthIdx;
+  prevBtn.disabled = currentMonthIdx === 0;
+  nextBtn.disabled = currentMonthIdx === MONTHS.length-1;
+  buildCalendarSkeleton();
+  renderData();
+}
+
+function buildCalendarSkeleton(){
+  monthsEl.innerHTML = '';
+  const [y,m] = MONTHS[currentMonthIdx];
+  const today = todayKey();
+
+  const section = document.createElement('div');
+  section.className = 'month';
+
+  const wd = document.createElement('div');
+  wd.className = 'weekdays';
+  WEEKDAYS.forEach(w=>{ const s=document.createElement('span'); s.textContent=w; wd.appendChild(s); });
+  section.appendChild(wd);
+
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  const firstDow = new Date(y,m,1).getDay();
+  const offset = firstDow===0 ? 6 : firstDow-1;
+  for(let i=0;i<offset;i++){ const e=document.createElement('div'); e.className='day empty'; grid.appendChild(e); }
+  const numDays = new Date(y,m+1,0).getDate();
+  grid.style.setProperty('--rows', Math.ceil((offset+numDays)/7));
+  for(let d=1; d<=numDays; d++){
+    const key = dateKey(y,m,d);
+    const cell = document.createElement('div');
+    cell.className = 'day' + (key < today ? ' past' : '') + (key === today ? ' today' : '');
+    cell.dataset.date = key;
+    cell.innerHTML = `<span class="num">${d}</span><div class="dots"></div>`;
+    cell.addEventListener('click', ()=> onDayClick(key));
+    grid.appendChild(cell);
+  }
+  section.appendChild(grid);
+  monthsEl.appendChild(section);
+}
+
+prevBtn.addEventListener('click', ()=> showMonth(currentMonthIdx-1));
+nextBtn.addEventListener('click', ()=> showMonth(currentMonthIdx+1));
+monthSelect.addEventListener('change', ()=> showMonth(parseInt(monthSelect.value,10)));
+document.addEventListener('keydown', e=>{
+  if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  if(!myName) return;
+  const t = e.target;
+  if(t && (t.tagName==='INPUT' || t.tagName==='SELECT' || t.tagName==='TEXTAREA' || t.isContentEditable)) return;
+  e.preventDefault();
+  showMonth(currentMonthIdx + (e.key==='ArrowRight' ? 1 : -1));
+});
+
+function renderData(){
+  document.querySelectorAll('.day[data-date]').forEach(cell=>{
+    const key = cell.dataset.date;
+    const entries = calendarData[key] || {};
+    const dotsEl = cell.querySelector('.dots');
+    dotsEl.innerHTML = '';
+    const titleParts = [];
+    cell.classList.toggle('session', key === sessionDate);
+    Object.keys(entries).forEach(n=>{
+      const status = entries[n];
+      const chip = document.createElement('span');
+      chip.className = 'day-entry ' + status;
+      chip.textContent = n;
+      dotsEl.appendChild(chip);
+      titleParts.push(`${n}: ${status}`);
+    });
+    const guests = guestData[key] || {};
+    Object.keys(guests).forEach(n=>{
+      const status = guests[n];
+      const chip = document.createElement('span');
+      chip.className = 'day-entry guest ' + status;
+      chip.textContent = n;
+      chip.title = 'guest';
+      dotsEl.appendChild(chip);
+      titleParts.push(`${n} (guest): ${status}`);
+    });
+    cell.title = titleParts.join('\n');
+  });
+}
+
+function onDayClick(key){
+  if(!myName || !db) return;
+  if(key < todayKey()) return; // no edits on past days
+  const fail = e => showToast('Could not save: ' + errText(e), true);
+  if(myGuest){
+    // A guest's marks go to their own path, which players cannot read; no Discord recap is triggered
+    const cur = (guestData[key] && guestData[key][myName]) || null;
+    const gref = db.ref(`guest_marks/${myUid}/${key}`);
+    if(cur === null) gref.set('free').catch(fail);
+    else if(cur === 'free') gref.set('busy').catch(fail);
+    else gref.remove().catch(fail);
+    return;
+  }
+  const current = (calendarData[key] && calendarData[key][myName]) || null;
+  const ref = db.ref(`data/${key}/${myName}`);
+  if(current === null) ref.set('free').catch(fail);
+  else if(current === 'free') ref.set('busy').catch(fail);
+  else ref.remove().catch(fail);
+  db.ref('meta/last_editor').set(myName).catch(()=>{});
+  db.ref('meta/editors/' + myName).set(true).catch(()=>{});   // lets the bot name everyone who edited since the last recap
+  db.ref('meta/last_edit_time').set(firebase.database.ServerValue.TIMESTAMP).catch(()=>{});
+}
+
+function exitIntro(){
+  const intro = document.getElementById('introScreen');
+  intro.classList.add('exiting');
+  setTimeout(()=>{ intro.style.display='none'; }, 700);
+  document.getElementById('calendarArea').classList.add('visible');
+}
+
+// ============================================================
+// GOOGLE SIGN-IN + NICKNAME LINKING + ADMIN PANEL
+// (needs database.rules.login.json — see the README, "Login version")
+// ============================================================
+const NAME_OK = /^[^.$#\[\]\/]{1,20}$/;
+const authPanel = document.getElementById('authPanel');
+const leaveBtn = document.getElementById('leaveBtn');
+const adminBtn = document.getElementById('adminBtn');
+const titleEl = document.getElementById('titleEl');
+const whoamiLine = document.getElementById('whoamiLine');
+const sessionBanner = document.getElementById('sessionBanner');
+const toastEl = document.getElementById('toast');
+let auth = null;
+let currentUser = null;
+let isAdmin = false;
+let myUid = null;
+let listening = false;
+let resolveToken = 0;
+let introDone = false;
+
+function el(tag, props, ...kids){
+  const e = document.createElement(tag);
+  if(props) for(const [k,v] of Object.entries(props)){
+    if(k === 'class') e.className = v;
+    else if(k === 'text') e.textContent = v;
+    else if(k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  kids.flat().forEach(c => { if(c !== null && c !== undefined) e.append(c); });
+  return e;
+}
+const GOOGLE_G = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+// Firebase keys cannot contain "." so e-mail addresses are stored with "," instead
+function emailKey(email){ return String(email || '').trim().toLowerCase().replace(/\./g, ','); }
+function showPanel(...nodes){ authPanel.replaceChildren(...nodes); }
+function setStatus(msg, isErr){ statusMsg.textContent = msg || ''; statusMsg.classList.toggle('err', !!isErr); }
+// Google refuses sign-in inside in-app browsers (Discord, Facebook, ...)
+function isInAppBrowser(){ return /FBAN|FBAV|Instagram|Line\/|Discord|Snapchat|Telegram|\bwv\b/i.test(navigator.userAgent); }
+let toastTimer = null;
+function showToast(msg, isErr){
+  toastEl.textContent = msg;
+  toastEl.classList.toggle('err', !!isErr);
+  toastEl.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>{ toastEl.style.display = 'none'; }, isErr ? 6000 : 2500);
+}
+function errText(e){ return (e && (e.code || e.message)) || String(e); }
+function longDate(iso){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  if(!m) return iso || '';
+  const d = new Date(+m[1], +m[2]-1, +m[3]);
+  return `${WEEKDAYS[(d.getDay()+6)%7]} ${iso}`;
+}
+
+/* ---------- sign-in screens ---------- */
+function renderSignedOut(){
+  const btn = el('button', {class:'google-btn', id:'googleBtn', onclick: signIn});
+  btn.innerHTML = GOOGLE_G + '<span>Sign in with Google</span>';
+  const nodes = [btn];
+  if(isInAppBrowser()){
+    nodes.push(el('p', {class:'hint-small warn', text:'It looks like you are using an in-app browser (e.g. Discord). Google does not allow sign-in there — open the link in Chrome or Safari.'}));
+  }
+  showPanel(...nodes);
+  setStatus('');
+}
+
+function renderLoading(text){ showPanel(el('p', {class:'join-hint', text})); }
+
+function renderDenied(user, msg){
+  const info = `${user.email || '(no e-mail)'}\n${user.uid}`;
+  showPanel(
+    el('p', {class:'join-hint', text: msg}),
+    el('div', {class:'uid-box', id:'uidBox', text: info, style:'white-space:pre-line'}),
+    el('div', {class:'row-btns'},
+      el('button', {class:'btn ghost', id:'switchBtn', text:'Switch account', onclick: doSignOut})
+    )
+  );
+  setStatus('');
+}
+
+function renderError(user, msg){
+  showPanel(
+    el('p', {class:'join-hint', text: msg}),
+    el('div', {class:'row-btns'},
+      el('button', {class:'btn', id:'retryBtn', text:'Try again', onclick: ()=> resolveAccess(user)}),
+      el('button', {class:'btn ghost', text:'Sign out', onclick: doSignOut})
+    )
+  );
+}
+
+function claimForm(question, btnText, onGo, extra){
+  const input = el('input', {type:'text', id:'nameInput', maxlength:'20', placeholder:'nickname', autocomplete:'off'});
+  const btn = el('button', {class:'btn', id:'claimBtn', text: btnText});
+  const go = ()=> onGo(input.value, btn);
+  btn.addEventListener('click', go);
+  input.addEventListener('keydown', e=>{ if(e.key === 'Enter') go(); });
+  showPanel(
+    el('p', {class:'join-hint', text: question}),
+    el('div', {class:'claim-row'}, input, btn),
+    el('div', {class:'row-btns'}, ...(extra || []), el('button', {class:'btn ghost small', id:'switchBtn', text:'Switch account', onclick: doSignOut}))
+  );
+  setStatus('');
+  setTimeout(()=> input.focus(), 50);
+}
+function firstName(user){ const f = (user.displayName || '').split(' ')[0]; return f ? ' ' + f : ''; }
+
+function renderClaim(user){
+  const extra = isAdmin ? [el('button', {class:'btn ghost small', id:'adminOnlyBtn', text:'Continue without a nickname (admin only)', onclick: ()=> startApp(null, false)})] : [];
+  claimForm(`Hi${firstName(user)}! Which nickname did you use in the calendar before?`, 'Connect', (v, b)=> claimPlayer(v, user, b), extra);
+}
+function renderGuestClaim(user){
+  claimForm(`Welcome${firstName(user)}! Choose a nickname to use in the calendar.`, 'Start', (v, b)=> claimGuest(v, user, b));
+}
+
+function renderBack(){
+  const user = currentUser;
+  showPanel(
+    el('p', {class:'join-hint', text:`Signed in as ${(user && user.email) || ''}`}),
+    el('div', {class:'row-btns'},
+      el('button', {class:'btn', id:'resumeBtn', text:'Back to the calendar', onclick: ()=> startApp(lastName, lastGuest)}),
+      el('button', {class:'btn ghost', id:'signoutBtn', text:'Sign out', onclick: doSignOut})
+    )
+  );
+  setStatus('');
+}
+
+/* ---------- signing in ---------- */
+function signIn(){
+  if(!auth) return;
+  setStatus('Opening the Google sign-in window…');
+  const provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({prompt: 'select_account'});
+  auth.signInWithPopup(provider).catch(e=>{
+    const c = e && e.code;
+    let msg;
+    if(c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') msg = 'Sign-in was interrupted. Try again.';
+    else if(c === 'auth/popup-blocked') msg = 'The browser blocked the pop-up. Allow pop-ups for this page and try again.';
+    else if(c === 'auth/unauthorized-domain') msg = 'This address is not allowed in Firebase yet (Authorized domains). Tell the GM.';
+    else if(c === 'auth/operation-not-supported-in-this-environment') msg = 'This browser does not support Google sign-in. Open the page in Chrome or Safari.';
+    else if(c === 'auth/network-request-failed') msg = 'Network error. Check your connection and try again.';
+    else msg = 'Sign-in failed (' + errText(e) + ').';
+    setStatus(msg, true);
+  });
+}
+
+function doSignOut(){ if(auth) auth.signOut(); }
+
+async function resolveAccess(user){
+  const token = ++resolveToken;
+  renderLoading('Checking access…');
+  const uid = user.uid, key = emailKey(user.email);
+  const read = async p => { try{ return (await db.ref(p).once('value')).val(); }catch(e){ return undefined; } };
+  const [adm_, ent, prof] = await Promise.all([read('admins/' + uid), read('guest_invites/' + key), read('players/' + uid)]);
+  if(token !== resolveToken || currentUser !== user) return;
+  if(adm_ === undefined && ent === undefined && prof === undefined){
+    renderError(user, 'Could not check your access (no connection, or the e-mail address is not verified).');
+    return;
+  }
+  isAdmin = adm_ === true;
+  const guestEntry = !!(ent && ent.guest === true);
+  const guestValid = guestEntry && ent.valid_until > Date.now();
+  if(prof && prof.name){
+    const owner = await read('nicknames/' + prof.name);          // the admin can release a name
+    if(token !== resolveToken || currentUser !== user) return;
+    if(owner === uid){
+      if(prof.guest === true && !guestValid){ renderDenied(user, 'Your guest access has expired or was removed. Ask the GM to renew it.'); return; }
+      startApp(prof.name, prof.guest === true);
+      return;
+    }
+  }
+  if(isAdmin){ renderClaim(user); return; }
+  if(guestValid){ renderGuestClaim(user); return; }
+  if(guestEntry){ renderDenied(user, 'Your guest access has expired. Ask the GM to renew it.'); return; }
+  renderClaim(user);
+}
+
+function validName(raw){
+  const name = (raw || '').trim();
+  if(!name){ setStatus('Enter a nickname first.', true); return null; }
+  if(!NAME_OK.test(name)){ setStatus('A nickname can be at most 20 characters and cannot contain . $ # [ ] /', true); return null; }
+  return name;
+}
+
+async function claimPlayer(raw, user, btn){
+  const name = validName(raw);
+  if(!name) return;
+  btn.disabled = true;
+  setStatus('Checking…');
+  try{
+    let canon;
+    try{ canon = (await db.ref('known_names/' + name.toLowerCase()).once('value')).val(); }
+    catch(e){ setStatus('Could not check the nickname (' + errText(e) + ').', true); return; }
+    if(!canon){ setStatus(`The nickname "${name}" was not found in the calendar.`, true); return; }
+    try{
+      const taken = (await db.ref('nicknames/' + canon).once('value')).val();
+      if(taken && taken !== user.uid){
+        setStatus(`The nickname "${canon}" is already used by another Google account. If it is yours, ask the GM to release it.`, true);
+        return;
+      }
+      await db.ref('nicknames/' + canon).set(user.uid);
+      await db.ref('players/' + user.uid).set({name: canon, email: (user.email || '').toLowerCase()});
+    }catch(e){
+      setStatus('Registration failed (' + errText(e) + '). The GM may have closed registration — contact the GM.', true);
+      return;
+    }
+    startApp(canon, false);
+  } finally { btn.disabled = false; }
+}
+
+async function claimGuest(raw, user, btn){
+  const name = validName(raw);
+  if(!name) return;
+  btn.disabled = true;
+  setStatus('Checking…');
+  try{
+    try{
+      const known = (await db.ref('known_names/' + name.toLowerCase()).once('value')).val();
+      if(known){ setStatus(`The nickname "${name}" is already in use in the calendar. Choose another.`, true); return; }
+      const taken = (await db.ref('nicknames/' + name).once('value')).val();
+      if(taken && taken !== user.uid){ setStatus(`The nickname "${name}" is already taken. Choose another.`, true); return; }
+      await db.ref('nicknames/' + name).set(user.uid);
+      await db.ref('players/' + user.uid).set({name: name, email: (user.email || '').toLowerCase(), guest: true});
+    }catch(e){
+      setStatus('Saving failed (' + errText(e) + '). Contact the GM.', true);
+      return;
+    }
+    startApp(name, true);
+  } finally { btn.disabled = false; }
+}
+
+/* ---------- the app ---------- */
+let lastName = null, lastGuest = false;
+let appOpen = false;
+let myGuest = false;
+// guestData: {date: {name: state}} — the guest's own marks / everything for the admin (declared above)
+const A = {inv:null, pla:null, nick:null, known:null, set:null, gm:null, mine:null};   // admin caches
+const syncPending = new Set();
+
+function rebuildGuestData(){
+  const g = {};
+  const put = (date, name, state)=>{ (g[date] = g[date] || {})[name] = state; };
+  if(myGuest && myName && A.mine){
+    Object.entries(A.mine).forEach(([date, state]) => put(date, myName, state));
+  } else if(isAdmin && A.gm){
+    Object.entries(A.gm).forEach(([uid, days])=>{
+      const n = (A.pla && A.pla[uid] && A.pla[uid].name) || uid.slice(0, 6);
+      Object.entries(days || {}).forEach(([date, state]) => put(date, n, state));
+    });
+  }
+  guestData = g;
+  renderData();
+}
+
+// The admin's browser keeps known_names in sync with the names that appear in the calendar
+function syncKnownNames(){
+  if(!isAdmin || !db || A.known === null) return;
+  const want = {};
+  Object.values(calendarData).forEach(day => Object.keys(day || {}).sort().forEach(n=>{
+    const l = n.toLowerCase();
+    if(!(l in want) && NAME_OK.test(n)) want[l] = n;
+  }));
+  Object.entries(want).forEach(([l, n])=>{
+    if(A.known[l] === n || syncPending.has(l + '|' + n)) return;
+    syncPending.add(l + '|' + n);
+    db.ref('known_names/' + l).set(n).catch(()=>{});
+  });
+}
+
+function attachListeners(){
+  if(listening) return;
+  listening = true;
+  db.ref('data').on('value', snap=>{ calendarData = snap.val() || {}; renderData(); syncKnownNames(); renderPlayers(); },
+    e=> showToast('Could not read the calendar: ' + errText(e), true));
+  db.ref('title').on('value', snap=>{
+    const t = snap.val();
+    if(t && document.activeElement !== titleEl) titleEl.textContent = t;
+  }, ()=>{});
+  db.ref('meta/session_date').on('value', snap=>{ sessionDate = snap.val() || null; renderData(); renderSessionInfo(); }, ()=>{});
+  if(myGuest && myUid){
+    db.ref('guest_marks/' + myUid).on('value', s=>{ A.mine = s.val() || {}; rebuildGuestData(); }, ()=>{});
+  }
+  if(isAdmin){
+    db.ref('guest_invites').on('value', s=>{ A.inv = s.val() || {}; renderPlayers(); }, ()=>{});
+    db.ref('players').on('value', s=>{ A.pla = s.val() || {}; renderPlayers(); rebuildGuestData(); }, ()=>{});
+    db.ref('nicknames').on('value', s=>{ A.nick = s.val() || {}; renderPlayers(); }, ()=>{});
+    db.ref('known_names').on('value', s=>{ A.known = s.val() || {}; renderPlayers(); syncKnownNames(); }, ()=>{});
+    db.ref('settings').on('value', s=>{ A.set = s.val() || {}; renderPlayers(); }, ()=>{});
+    db.ref('guest_marks').on('value', s=>{ A.gm = s.val() || {}; rebuildGuestData(); }, ()=>{});
+  }
+}
+function detachListeners(){
+  if(!listening || !db) return;
+  listening = false;
+  ['data', 'title', 'meta/session_date', 'guest_invites', 'players', 'nicknames', 'known_names', 'settings', 'guest_marks'].forEach(p => db.ref(p).off());
+  if(myUid) db.ref('guest_marks/' + myUid).off();
+  calendarData = {}; guestData = {}; sessionDate = null;
+  A.inv = A.pla = A.nick = A.set = A.gm = A.mine = null; A.known = null;
+  syncPending.clear();
+}
+
+function renderSessionInfo(){
+  if(sessionDate){
+    sessionBanner.textContent = '★ SESSION DATE CONFIRMED: ' + longDate(sessionDate);
+    sessionBanner.hidden = false;
+  } else {
+    sessionBanner.hidden = true;
+  }
+  const cur = document.getElementById('sessCurrent');
+  if(cur) cur.textContent = sessionDate ? 'Confirmed session date: ' + longDate(sessionDate) : 'No session date confirmed.';
+}
+
+function startApp(name, guest){
+  myName = name || null;
+  myGuest = !!guest && !!name;
+  myUid = currentUser ? currentUser.uid : null;
+  lastName = myName; lastGuest = myGuest;
+  appOpen = true;
+  attachListeners();
+  whoamiLine.textContent = !myName
+    ? 'Signed in as: GM (admin)  ·  You are not a player, so the calendar is read-only for you. Confirm the session date from the Admin button.'
+    : myGuest
+      ? `Signed in as: ${myName} (guest)  ·  Click a day to change your status  ·  Your entries are only visible to the GM`
+      : `Signed in as: ${myName}  ·  Click a day to change your status (past days can't be edited)  ·  Changes save automatically`;
+  titleEl.contentEditable = ((myName && !myGuest) || isAdmin) ? 'true' : 'false';
+  renderSessionInfo();
+  exitIntro();
+  leaveBtn.style.display = 'block';
+  adminBtn.style.display = isAdmin ? 'block' : 'none';
+}
+
+function leaveApp(){
+  if(db && myName && !myGuest){
+    // Backdate the edit timestamp past the cooldown window so the next bot check sends the recap right away.
+    db.ref('meta/last_edit_time').set(Date.now() - COOLDOWN_MS_CLIENT - 5000).catch(()=>{});
+  }
+  appOpen = false;
+  closeAdmin();
+  document.getElementById('calendarArea').classList.remove('visible');
+  leaveBtn.style.display = 'none';
+  adminBtn.style.display = 'none';
+  renderBack();
+  const intro = document.getElementById('introScreen');
+  intro.classList.remove('exiting');
+  intro.style.display = 'flex';
+}
+leaveBtn.addEventListener('click', leaveApp);
+
+function teardown(){
+  appOpen = false;
+  detachListeners();
+  isAdmin = false; myName = null; lastName = null; lastGuest = false; myGuest = false; myUid = null;
+  resolveToken++;
+  closeAdmin();
+  document.getElementById('calendarArea').classList.remove('visible');
+  leaveBtn.style.display = 'none';
+  adminBtn.style.display = 'none';
+  titleEl.contentEditable = 'false';
+  const intro = document.getElementById('introScreen');
+  intro.classList.remove('exiting');
+  intro.style.display = 'flex';
+  if(introDone) document.getElementById('introIdentity').classList.add('show');   // before the intro animation ends the panel stays hidden
+}
+
+titleEl.textContent = CAMPAIGN_NAME;
+titleEl.addEventListener('blur', ()=>{
+  if(!db || !appOpen || titleEl.contentEditable !== 'true') return;
+  db.ref('title').set(titleEl.textContent.trim().slice(0, 80)).catch(e=> showToast('Could not save the title: ' + errText(e), true));
+});
+
+/* ---------- admin panel (admin only) ---------- */
+const adminPanel = document.getElementById('adminPanel');
+
+// Two-click confirmation: the first click arms the button, the second one runs the action
+function armButton(btn, armedLabel, action){
+  const orig = btn.textContent;
+  let armed = false, timer = null;
+  btn.addEventListener('click', ()=>{
+    if(!armed){
+      armed = true; btn.textContent = armedLabel; btn.classList.add('armed');
+      timer = setTimeout(()=>{ armed = false; btn.textContent = orig; btn.classList.remove('armed'); }, 4000);
+      return;
+    }
+    clearTimeout(timer); armed = false; btn.textContent = orig; btn.classList.remove('armed');
+    action();
+  });
+}
+
+function openAdmin(){
+  if(!isAdmin || !db) return;
+  adminPanel.classList.add('open');
+  renderSessionInfo();
+  renderPlayers();
+}
+function closeAdmin(){ adminPanel.classList.remove('open'); }
+function setMsg(id, text, cls){
+  const e = document.getElementById(id);
+  e.textContent = text;
+  e.className = 'small' + (cls ? ' ' + cls : '');
+}
+
+function renderPlayers(){
+  if(!isAdmin || !adminPanel.classList.contains('open')) return;
+  const pla = A.pla || {}, inv = A.inv || {}, nick = A.nick || {}, known = A.known || {}, set = A.set || {};
+  const pList = document.getElementById('playerList');
+  const gList = document.getElementById('guestList');
+  pList.replaceChildren(); gList.replaceChildren();
+
+  const players = Object.entries(pla).filter(([, p]) => p.guest !== true).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
+  players.forEach(([uid, p])=>{
+    const b = el('button', {class:'btn ghost small', text:'Remove access'});
+    armButton(b, 'Confirm', ()=> releasePlayer(uid, p.name));
+    pList.append(el('div', {class:'player-row', 'data-email': p.email},
+      el('span', {class:'pmail', text: p.email}),
+      el('span', {class:'pname', text: p.name}),
+      el('div', {class:'acts'}, b)));
+  });
+  if(!players.length) pList.append(el('p', {class:'small', text:'Nobody has signed in yet.'}));
+  document.getElementById('slotInfo').textContent = `Signed-in players: ${players.length}`;
+
+  const taken = new Set(Object.keys(nick));
+  const free = Object.values(known).filter(n => !taken.has(n)).sort();
+  document.getElementById('freeNames').textContent = free.length
+    ? 'Not signed in yet: ' + free.join(', ')
+    : 'Every nickname in the calendar is connected.';
+  const rt = document.getElementById('regToggle');
+  rt.textContent = set.closed === true ? 'Registration: CLOSED – open' : 'Registration: OPEN – close';
+
+  const byEmail = {};
+  Object.entries(pla).forEach(([uid, p]) => { if(p.guest === true) byEmail[String(p.email || '').toLowerCase()] = {uid, name: p.name}; });
+  Object.entries(inv).sort().forEach(([k, v])=>{
+    const email = k.replace(/,/g, '.');
+    const prof = byEmail[email];
+    const isGuest = v && v.guest === true;
+    const expired = isGuest && v.valid_until <= Date.now();
+    const tag = !isGuest ? el('span', {class:'tag old', text:'OLD ROW'})
+      : el('span', {class:'tag ' + (expired ? 'old' : 'guest'), text: (expired ? 'EXPIRED ' : 'UNTIL ') + new Date(v.valid_until).toISOString().slice(0, 10)});
+    const b = el('button', {class:'btn ghost small', text:'Remove'});
+    armButton(b, 'Confirm', ()=> removeGuest(k, prof));
+    gList.append(el('div', {class:'player-row', 'data-email': email},
+      el('span', {class:'pmail', text: email}), tag,
+      el('span', {class:'pname' + (prof ? '' : ' none'), text: prof ? prof.name : 'not signed in yet'}),
+      el('div', {class:'acts'}, b)));
+  });
+  if(!Object.keys(inv).length) gList.append(el('p', {class:'small', text:'No guests.'}));
+}
+
+async function releasePlayer(uid, name){
+  try{
+    await db.ref('nicknames/' + name).remove();
+    await db.ref('players/' + uid).remove();
+    setMsg('playerMsg', `Access removed. The nickname "${name}" is free again.`, 'ok');
+  }catch(e){ setMsg('playerMsg', 'Removal failed: ' + errText(e), 'err'); }
+}
+async function removeGuest(key, prof){
+  try{
+    await db.ref('guest_invites/' + key).remove();
+    if(prof){
+      await db.ref('nicknames/' + prof.name).remove();
+      await db.ref('players/' + prof.uid).remove();
+      await db.ref('guest_marks/' + prof.uid).remove();
+    }
+    setMsg('addMsg', 'Guest removed.', 'ok');
+  }catch(e){ setMsg('addMsg', 'Removal failed: ' + errText(e), 'err'); }
+}
+
+document.getElementById('regToggle').addEventListener('click', async ()=>{
+  const closed = !!(A.set && A.set.closed === true);
+  try{
+    if(closed) await db.ref('settings/closed').remove();
+    else await db.ref('settings/closed').set(true);
+    setMsg('playerMsg', closed ? 'Registration opened.' : 'Registration closed: new players cannot join.', 'ok');
+  }catch(e){ setMsg('playerMsg', 'Change failed: ' + errText(e), 'err'); }
+});
+
+document.getElementById('addBtn').addEventListener('click', async ()=>{
+  const email = document.getElementById('addEmail').value.trim().toLowerCase();
+  if(!/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)){ setMsg('addMsg', 'Check the e-mail address.', 'err'); return; }
+  const days = Math.max(1, Math.min(90, parseInt(document.getElementById('addDays').value, 10) || 7));
+  try{
+    await db.ref('guest_invites/' + emailKey(email)).set({guest: true, valid_until: Date.now() + days * 86400000});
+    document.getElementById('addEmail').value = '';
+    setMsg('addMsg', `Guest added: ${email} (${days} d)`, 'ok');
+  }catch(e){ setMsg('addMsg', 'Could not add: ' + errText(e), 'err'); }
+});
+
+const sessInput = document.getElementById('sessInput');
+const sessBtn = document.getElementById('sessBtn');
+armButton(sessBtn, 'Confirm – click again', async ()=>{
+  const v = sessInput.value;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v)){ setMsg('sessMsg', 'Pick a date first.', 'err'); return; }
+  if(v < todayKey()){ setMsg('sessMsg', 'That date has already passed.', 'err'); return; }
+  try{
+    await db.ref('meta/session_date').set(v);
+    setMsg('sessMsg', `Session date confirmed: ${longDate(v)}. The bot announces it on Discord within 5 minutes.`, 'ok');
+  }catch(e){ setMsg('sessMsg', 'Saving failed: ' + errText(e), 'err'); }
+});
+armButton(document.getElementById('sessClear'), 'Confirm removal', async ()=>{
+  try{
+    await db.ref('meta/session_date').remove();
+    setMsg('sessMsg', 'Confirmation removed.', 'ok');
+  }catch(e){ setMsg('sessMsg', 'Removal failed: ' + errText(e), 'err'); }
+});
+adminBtn.addEventListener('click', openAdmin);
+document.getElementById('adminClose').addEventListener('click', closeAdmin);
+
+function initFirebase(){
+  if(firebaseConfig.apiKey.includes('YOUR_API_KEY_HERE')){
+    warningBox.innerHTML = `<div class="warning">
+      Firebase isn't configured yet. Replace the <code>firebaseConfig</code>
+      block near the top of this file with your own Firebase project's
+      values, then the calendar will start saving and syncing entries
+      for everyone.
+    </div>`;
+    return;
+  }
+  firebase.initializeApp(firebaseConfig);
+  db = firebase.database();
+  auth = firebase.auth();
+  renderLoading('Checking sign-in…');
+  auth.onAuthStateChanged(user=>{
+    currentUser = user;
+    if(!user){ teardown(); renderSignedOut(); return; }
+    resolveAccess(user);
+  });
+}
+
+/* ---------- INTRO BOOT SEQUENCE ---------- */
+function scrambleReveal(el, target, duration, onDone){
+  const chars = '!<>-_/[]{}=+*^?#01';
+  const len = target.length;
+  const start = performance.now();
+  function frame(now){
+    const t = Math.min(1, (now-start)/duration);
+    let out = '';
+    for(let i=0;i<len;i++){
+      const ch = target[i];
+      if(ch === ' '){ out += ' '; continue; }
+      if(t > (i/len) + 0.15){ out += ch; }
+      else{ out += chars[Math.floor(Math.random()*chars.length)]; }
+    }
+    el.textContent = out;
+    el.setAttribute('data-text', out);
+    if(t < 1){ requestAnimationFrame(frame); }
+    else{
+      el.textContent = target;
+      el.setAttribute('data-text', target);
+      if(onDone) onDone();
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+function runBootSequence(){
+  const introTitleEl = document.getElementById('introTitle');
+  const introSubtitleEl = document.getElementById('introSubtitle');
+  const campaignEl = document.getElementById('introCampaignName');
+
+  introTitleEl.textContent = INTRO_TITLE;
+  introTitleEl.setAttribute('data-text', INTRO_TITLE);
+
+  setTimeout(()=>{
+    introSubtitleEl.textContent = INTRO_SUBTITLE;
+    introSubtitleEl.classList.add('show');
+    setTimeout(()=>{
+      campaignEl.classList.add('show');
+      scrambleReveal(campaignEl, CAMPAIGN_NAME, 750, ()=>{
+        introDone = true;
+        document.getElementById('introIdentity').classList.add('show');
+      });
+    }, 400);
+  }, 300);
+}
+
+showMonth(currentMonthIdx);
+initFirebase();
+runBootSequence();
+</script>
+</body>
+</html>

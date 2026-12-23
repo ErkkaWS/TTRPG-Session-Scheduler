@@ -161,11 +161,12 @@ class RecapTests(CheckTestCase):
         self.run_main()
         self.assertEqual([c for c, _ in self.sent], ['announce', 'schedule'])
         self.assertTrue(self.fb.tree['announced']['2999-01-02'])
-        # another edit batch for the same date: short message again, but no second announcement
+        # another edit batch that does not touch a 6-free day: the session date is found, so it stays quiet
+        # (see test_session_and_quiet.py for the quiet-recap rules)
         self.sent.clear()
         self.fb.tree['meta'].update(last_edit_time=self.now - 25 * 60000)   # a new batch of edits
         self.run_main()
-        self.assertEqual([c for c, _ in self.sent], ['schedule'])
+        self.assertEqual(self.sent, [])
 
     def test_failed_send_is_retried_not_lost(self):
         self.set_state({'2999-01-01': {'A': 'free'}}, last_edit_time=self.now - 20 * 60000, last_editor='Ann',
