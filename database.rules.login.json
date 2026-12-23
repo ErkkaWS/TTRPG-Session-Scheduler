@@ -1,0 +1,137 @@
+{
+  "rules": {
+    ".read": "(auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true || auth != null && root.child('bots').child(auth.uid).val() === true",
+    ".write": false,
+    "data": {
+      ".read": "((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() !== true) || ((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').exists() && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').val() > now) || auth != null && root.child('bots').child(auth.uid).val() === true",
+      "$date": {
+        ".validate": "$date.matches(/^\\d{4}-\\d{2}-\\d{2}$/)",
+        "$name": {
+          ".write": "((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true) || (((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() !== true) && root.child('players').child(auth.uid).child('name').val() === $name)",
+          ".validate": "$name.matches(/^[^.$#\\[\\]\\/]{1,20}$/) && (newData.val() === 'free' || newData.val() === 'busy')"
+        }
+      }
+    },
+    "guest_marks": {
+      "$uid": {
+        ".read": "(auth != null && auth.token.email_verified === true) && auth.uid === $uid",
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true)",
+        "$date": {
+          ".write": "(((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').exists() && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').val() > now) && auth.uid === $uid)",
+          ".validate": "$date.matches(/^\\d{4}-\\d{2}-\\d{2}$/) && (newData.val() === 'free' || newData.val() === 'busy')"
+        }
+      }
+    },
+    "meta": {
+      ".read": "((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() !== true) || ((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').exists() && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').val() > now) || auth != null && root.child('bots').child(auth.uid).val() === true",
+      "last_editor": {
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() !== true)",
+        ".validate": "newData.isString() && newData.val() === root.child('players').child(auth.uid).child('name').val()"
+      },
+      "editors": {
+        "$name": {
+          ".write": "(((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() !== true) && $name === root.child('players').child(auth.uid).child('name').val()) || auth != null && root.child('bots').child(auth.uid).val() === true",
+          ".validate": "$name.matches(/^[^.$#\\[\\]\\/]{1,20}$/) && newData.val() === true"
+        }
+      },
+      "last_edit_time": {
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() !== true)",
+        ".validate": "newData.isNumber() && newData.val() <= now"
+      },
+      "last_notified_edit_time": {
+        ".write": "auth != null && root.child('bots').child(auth.uid).val() === true",
+        ".validate": "newData.isNumber()"
+      },
+      "last_reminder_time": {
+        ".write": "auth != null && root.child('bots').child(auth.uid).val() === true",
+        ".validate": "newData.isNumber()"
+      },
+      "session_date": {
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true)",
+        ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}$/)"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "announced": {
+      ".read": "auth != null && root.child('bots').child(auth.uid).val() === true",
+      "$date": {
+        ".write": "(auth != null && root.child('bots').child(auth.uid).val() === true) || ((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true)",
+        ".validate": "$date.matches(/^\\d{4}-\\d{2}-\\d{2}$/) && newData.val() === true"
+      }
+    },
+    "title": {
+      ".read": "((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() !== true) || ((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').exists() && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').val() > now) || auth != null && root.child('bots').child(auth.uid).val() === true",
+      ".write": "((auth != null && auth.token.email_verified === true) && root.child('players').child(auth.uid).child('name').val() !== null && root.child('nicknames').child(root.child('players').child(auth.uid).child('name').val()).val() === auth.uid && root.child('players').child(auth.uid).child('guest').val() !== true) || ((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true)",
+      ".validate": "newData.isString() && newData.val().length <= 80"
+    },
+    "known_names": {
+      "$k": {
+        ".read": "(auth != null && auth.token.email_verified === true)",
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true)",
+        ".validate": "$k === $k.toLowerCase() && newData.isString() && newData.val().matches(/^[^.$#\\[\\]\\/]{1,20}$/) && newData.val().toLowerCase() === $k"
+      }
+    },
+    "guest_invites": {
+      "$k": {
+        ".read": "(auth != null && auth.token.email_verified === true) && $k === auth.token.email.toLowerCase().replace('.', ',')",
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true)",
+        ".validate": "newData.hasChildren(['guest','valid_until']) && $k.length <= 200",
+        "guest": {
+          ".validate": "newData.val() === true"
+        },
+        "valid_until": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "players": {
+      "$uid": {
+        ".read": "(auth != null && auth.token.email_verified === true) && auth.uid === $uid",
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true) || ((auth != null && auth.token.email_verified === true) && auth.uid === $uid && !data.exists())",
+        ".validate": "newData.hasChildren(['name','email']) && root.child('nicknames').child(newData.child('name').val()).val() === $uid && newData.child('email').val() === auth.token.email.toLowerCase() && (!newData.hasChild('guest') || (newData.child('guest').val() === true && ((auth != null && auth.token.email_verified === true) && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').exists() && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').val() > now)))",
+        "name": {
+          ".validate": "newData.isString() && newData.val().matches(/^[^.$#\\[\\]\\/]{1,20}$/)"
+        },
+        "email": {
+          ".validate": "newData.isString() && newData.val().length <= 200"
+        },
+        "guest": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "nicknames": {
+      "$name": {
+        ".read": "(auth != null && auth.token.email_verified === true)",
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true) || ((auth != null && auth.token.email_verified === true) && newData.val() === auth.uid && !root.child('players').child(auth.uid).exists() && (!data.exists() || data.val() === auth.uid) && ((root.child('known_names').child($name.toLowerCase()).val() === $name && root.child('settings').child('closed').val() !== true) || (((auth != null && auth.token.email_verified === true) && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('guest').val() === true && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').exists() && root.child('guest_invites').child(auth.token.email.toLowerCase().replace('.', ',')).child('valid_until').val() > now) && !root.child('known_names').child($name.toLowerCase()).exists())))",
+        ".validate": "$name.matches(/^[^.$#\\[\\]\\/]{1,20}$/) && newData.isString() && newData.val().length <= 128"
+      }
+    },
+    "settings": {
+      "closed": {
+        ".write": "((auth != null && auth.token.email_verified === true) && root.child('admins').child(auth.uid).val() === true)",
+        ".validate": "newData.isBoolean()"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "admins": {
+      "$uid": {
+        ".read": "(auth != null && auth.token.email_verified === true) && auth.uid === $uid"
+      }
+    },
+    "bots": {},
+    "$other": {
+      ".validate": false
+    }
+  }
+}

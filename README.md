@@ -9,9 +9,11 @@ found!
 Built with the assistance of Claude.
 
 > **Note:** every Firebase and hosting URL in this repo is a
-> placeholder. There is no login, so the URL itself is the only thing
-> keeping the calendar private — fill in your own values (see
-> [Setup](#setup)) and don't post them publicly.
+> placeholder. In the default setup there is no login, so the URL itself
+> is the only thing keeping the calendar private — fill in your own
+> values (see [Setup](#setup)) and don't post them publicly. If you want
+> real access control, use the optional
+> [Google sign-in version](#google-sign-in-version-optional).
 
 <table>
 <tr>
@@ -29,6 +31,9 @@ Built with the assistance of Claude.
 - **Smart Discord recaps** — who dropped by, plus a ranked list of candidate days
 - **Session announcement** — one-time ping to a separate channel when enough people are free; reminders then pause until the session is over
 - **Gentle reminders** — only after 3 quiet days
+- **Confirmed session date** — the GM confirms a date; the bot announces it and reminds everyone 7 and 3 days before
+- **Quiet mode** — once a date is found, edits that don't touch a candidate day no longer trigger recaps
+- **Optional Google sign-in** — accounts, guests whose entries only the GM sees, and an admin panel
 - **Self-monitoring** — alerts the GM if the bot breaks or the database looks tampered with
 - **Backups and a plain-language log**
 - **No dependencies** — the bot is Python 3 standard library only
@@ -59,8 +64,24 @@ is due.
 | A day reaches `ANNOUNCE_THRESHOLD` free (nobody busy) | `ANNOUNCEMENT_MESSAGE` to the **announce** channel (once per date) + the short recap to the schedule channel. Reminders stop. |
 | 3 days with no edits **and** no schedule-channel message | Reminder |
 | Session date has passed | Quiet for 3 more days, then reminders resume |
+| GM confirms a session date (`meta/session_date`) | Announcement to the **announce** channel; general reminders pause; reminders to the schedule channel 7 and 3 days before, at `SESSION_REMINDER_HOUR` |
+| Quiet mode (date found) | Recap only if the edit touched a day with ≥ `QUIET_FREE_THRESHOLD` free players, before or after the edit |
 
 Every schedule-channel message restarts the 3-day reminder timer.
+
+**Confirming the session date.** Set `meta/session_date` to `YYYY-MM-DD` —
+in the Firebase console (Realtime Database → Data), or with the
+**Confirm session date** button of the [login version](#google-sign-in-version-optional)'s
+admin panel. Changing it announces the change; deleting it forgets the
+date. A reminder whose time had already passed when the date was
+confirmed is skipped, not sent late.
+
+**Quiet mode.** Once a session date is found (a confirmed date, or an
+*announced* day with at least `QUIET_FREE_THRESHOLD` free players) the
+"X made some updates" recap would just be noise. It is then sent only if
+the edit touched a day that has that many free players (before or after
+the edit), e.g. someone drops out of the best day, or a second day
+reaches the threshold. Skipped edits are logged as `Recap skipped`.
 After a session, old entries for other future days stay in the calendar
 — clear `data/` for a fresh start.
 
@@ -93,6 +114,69 @@ crontab -e
 The first run only records a baseline ("Change tracking started").
 Optional: `logrotate.conf` keeps the log small.
 
+## Google sign-in version (optional)
+
+The default calendar has no accounts. If you want real access control,
+use `calendar-login.html` with `database.rules.login.json` instead of
+`calendar.html` with `database.rules.json`:
+
+- Players sign in with Google and pick a nickname **that already exists
+  in the calendar** (the GM's browser keeps the list of known names in
+  sync with the entries). Nobody types a password into your page, and
+  with an existing calendar nobody has to be added by hand.
+- **Guests:** the GM invites a Google address in the admin panel. The
+  guest chooses any new nickname; their entries are stored separately,
+  are visible only to the GM (shown dashed) and never trigger recaps,
+  reminders or announcements. Guests see the same calendar as players.
+- **Admin panel:** confirm the session date, see who has signed in and
+  which nicknames are still unclaimed, remove access or release a
+  nickname, close registration, invite and remove guests.
+- Registration is open until the GM closes it, so a Google account that
+  guesses an unclaimed nickname could take it. Close registration (admin
+  panel) once everyone has signed in; the GM can release a wrongly taken
+  name.
+
+**Setup** (about 15 minutes):
+
+1. Firebase console → Authentication → Sign-in method: enable **Google**
+   and **Email/Password** (the latter only for the bot). Authentication →
+   Settings → Authorized domains: add your hosting domain.
+2. Realtime Database → Rules: paste `database.rules.login.json` and
+   publish. **Do this together with deploying the new page** — the old
+   page stops working under these rules.
+3. Fill in `firebaseConfig` in `calendar-login.html` (the same values
+   as before; `authDomain` is required for sign-in) and deploy it as your
+   calendar page.
+4. Create the bot user: Authentication → Users → Add user (any e-mail,
+   a long password). Copy its **UID**.
+5. In the database (Data tab) add by hand: `bots/<bot UID>` = `true` and
+   `admins/<your own UID>` = `true`. Your UID is shown on the "no access"
+   screen if you sign in before this step. Nobody can grant admin rights
+   from the page; it is only ever set here.
+6. On the bot machine, add to `secrets.env`:
+   `FIREBASE_BOT_EMAIL` and `FIREBASE_BOT_PASSWORD`, and set
+   `FIREBASE_API_KEY` in `check.py` (Project settings → Web API key — not
+   a secret). Run `./run.sh`; it should end quietly with `exit=0`.
+7. Open the page and sign in as the GM. With an **existing calendar** the
+   list of known names fills itself from the entries, so players can
+   register right away. For a **new calendar with no entries yet** the
+   list is empty: add each player's name once in the console as
+   `known_names/<lowercase name>` = `Name`.
+8. Send the link (Chrome or Safari — Google refuses sign-in inside
+   Discord's built-in browser).
+
+Rollback: paste your old rules back and re-deploy the old page; the bot
+works with both.
+
+Details: the bot is identified only by `bots/<uid>` (its e-mail is never
+verified); every other rule requires a verified Google e-mail. The rules
+are generated from `tools/login/build_rules.js` and tested with a
+small bundled simulator (`node tools/login/test_rules.js
+database.rules.login.json`, no dependencies) — rerun both if you edit
+them, and do a final check in the console's **Rules playground**. Backups
+(`backups/`) then contain players' e-mail addresses, so they are written
+with mode 600.
+
 ## Settings
 
 `calendar.html` (top of the `<script>`):
@@ -116,6 +200,11 @@ MIN_FREE_FOR_RECAP = 4
 ANNOUNCE_THRESHOLD = 6
 DATE_FORMAT = '%Y-%m-%d'
 ANNOUNCEMENT_MESSAGE = 'Heads up — we found a shared session date! ...'
+TIMEZONE = 'UTC'              # IANA name; used for the session reminder time
+SESSION_REMINDER_DAYS = (7, 3)
+SESSION_REMINDER_HOUR = 12    # local time (TIMEZONE)
+QUIET_FREE_THRESHOLD = 6
+FIREBASE_API_KEY = '...'      # login version only (not a secret)
 ```
 Message texts, `KEEP_BACKUPS`, failure-alert settings and anomaly
 thresholds are in the same block.
@@ -124,13 +213,16 @@ thresholds are in the same block.
 
 | File | |
 |---|---|
-| `calendar.html` | The whole calendar app |
+| `calendar.html` | The whole calendar app (no login) |
+| `calendar-login.html` | The same app with Google sign-in, guests and an admin panel (optional) |
 | `check.py` | The bot (Python 3, stdlib only) |
 | `run.sh` | Loads `secrets.env`, runs `check.py` (arguments are passed on) |
 | `secrets.env.example` | Template for the two webhook URLs — never commit the filled-in copy |
-| `database.rules.json` | Firebase rules |
+| `database.rules.json` | Firebase rules for `calendar.html` |
+| `database.rules.login.json` | Firebase rules for `calendar-login.html` (generated by `tools/login/build_rules.js`) |
+| `tools/login/` | Rules generator, small rules simulator and its tests (Node, no dependencies) |
 | `logrotate.conf` | Optional log rotation |
-| `tests/` | Unit tests; run on every push by `.github/workflows/tests.yml` |
+| `tests/` | Bot unit tests (Python) — run with the rules tests on every push by `.github/workflows/tests.yml` |
 
 `.gitignore` excludes `secrets.env` and runtime files (`bot.log`,
 `state.json`, `data_snapshot.json`, `backups/`, `maintenance`).
@@ -149,7 +241,15 @@ meta/last_notified_edit_time   the edit the bot last reported on
 meta/last_reminder_time        last message to the schedule channel
 announced/<YYYY-MM-DD>         true — date already announced
 title                          optional calendar title
+meta/session_date              YYYY-MM-DD — the confirmed session date (set by the GM)
 ```
+
+Login version only: `admins/<uid>`, `bots/<uid>` (set by hand in the
+console), `players/<uid>` = `{name, email, guest?}`, `nicknames/<name>` =
+`uid`, `known_names/<lowercase name>` = `Name`, `guest_invites/<e-mail,
+dots as commas>` = `{guest: true, valid_until: <ms>}`,
+`guest_marks/<uid>/<date>` = `free | busy`, `settings/closed` = `true`
+(registration closed).
 
 **Never delete `meta/` or `announced/` by hand.** An empty `meta/`
 makes the bot think the group has been quiet forever, and it sends a
@@ -167,7 +267,8 @@ types; anything else is rejected.
 
 Without logins the rules **cannot** stop someone with the URL from
 deleting or overwriting entries — that's what the tamper alerts and
-backups are for.
+backups are for. (The [login version](#google-sign-in-version-optional)
+does stop them.)
 </details>
 
 <details>
@@ -255,7 +356,7 @@ detection, maintenance mode, failure alerts and backup pruning.
 ## Security
 
 - `secrets.env` (real webhook URLs) must never enter git history.
-- Anyone with the calendar URL can edit it. For a friend group and a
+- In the default (login-free) version anyone with the calendar URL can edit it. For a friend group and a
   calendar holding only dates and nicknames that's a deliberate
   trade-off against logins; the validation rules, tamper alerts and
   backups limit the damage. If your data is more sensitive, add

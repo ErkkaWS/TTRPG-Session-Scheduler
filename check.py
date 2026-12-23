@@ -26,7 +26,12 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-__version__ = '2.0.0'
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:          # Python < 3.9
+    ZoneInfo = None
+
+__version__ = '2.1.0'
 
 # ============================================================
 # CUSTOMIZE THESE VALUES
@@ -57,6 +62,23 @@ ANNOUNCE_THRESHOLD = 6
 
 # How dates are written in Discord messages and in the log (strftime format)
 DATE_FORMAT = '%Y-%m-%d'
+
+# Confirmed session date (the GM sets meta/session_date from the calendar's
+# admin panel, or by hand in the Firebase console as YYYY-MM-DD).
+# Reminders go to the schedule channel this many days before the session,
+# at SESSION_REMINDER_HOUR local time (TIMEZONE below).
+SESSION_REMINDER_DAYS = (7, 3)
+SESSION_REMINDER_HOUR = 12
+SESSION_REMINDER_MAX_LATE_H = 24      # a reminder older than this is skipped (e.g. date confirmed late)
+TIMEZONE = 'UTC'                      # IANA name, e.g. 'Europe/Helsinki' or 'America/New_York'
+SESSION_CONFIRMED_MESSAGE = '**SESSION DATE CONFIRMED: {date}**\n\nMark it in your calendars!'
+SESSION_CHANGED_MESSAGE = '**SESSION DATE CHANGED: {date}** (was {old})\n\nMark the new date in your calendars!'
+
+# Quiet mode: once a session date has been found (a day with at least this many
+# free players, or a confirmed session date), the "X made some updates" recap is
+# only sent when the edit touched a day that has this many free players
+# (before or after the edit). Everything else stays quiet.
+QUIET_FREE_THRESHOLD = 6
 
 # Messages (Discord markdown is fine)
 ANNOUNCEMENT_MESSAGE = 'Heads up — we found a shared session date! Time to get the party together.'
@@ -91,12 +113,24 @@ SNAPSHOT_PATH = os.path.join(SCRIPT_DIR, 'data_snapshot.json')     # data as of 
 BACKUP_DIR = os.path.join(SCRIPT_DIR, 'backups')
 MAINTENANCE_FILE = os.path.join(SCRIPT_DIR, 'maintenance')         # if this file exists, anomaly alerts are paused
 
+# Bot login. Only needed with the login version of the calendar (calendar-login.html
+# + database.rules.login.json): create an Email/Password user for the bot in
+# Firebase Authentication and add its UID under bots/ in the database.
+# Without these the bot works as before (open rules).
+# The Web API key is not a secret (it is also in the calendar page).
+FIREBASE_API_KEY = os.environ.get('FIREBASE_API_KEY') or 'YOUR_FIREBASE_WEB_API_KEY'
+IDENTITY_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword'
+FIREBASE_BOT_EMAIL = os.environ.get('FIREBASE_BOT_EMAIL')
+FIREBASE_BOT_PASSWORD = os.environ.get('FIREBASE_BOT_PASSWORD')
+
 SCHEDULE_WEBHOOK = os.environ.get('DISCORD_WEBHOOK_SCHEDULE')
 ANNOUNCE_WEBHOOK = os.environ.get('DISCORD_WEBHOOK_ANNOUNCE')
 
 DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 ALLOWED_VALUES = ('free', 'busy')
-KNOWN_BRANCHES = ('data', 'meta', 'announced', 'title')
+KNOWN_BRANCHES = ('data', 'meta', 'announced', 'title',
+                  # login version: access control and guest data
+                  'guest_invites', 'players', 'nicknames', 'admins', 'bots', 'known_names', 'guest_marks', 'settings')
 HEADERS_JSON = {'Content-Type': 'application/json',
                 # Cloudflare (in front of Discord) rejects requests without a User-Agent
                 'User-Agent': 'SessionScheduler/2.0 (cron script)'}
@@ -129,8 +163,30 @@ def format_date(key):
         return key
 
 
+def now_local():
+    """Current time in TIMEZONE (a function of its own so tests can replace it)."""
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo(TIMEZONE))
+        except Exception:
+            pass
+    return datetime.now(timezone.utc)
+
+
+def local_tz():
+    return now_local().tzinfo
+
+
 def today_key():
-    return datetime.now(timezone.utc).strftime('%Y-%m-%d')
+    return now_local().astimezone(timezone.utc).strftime('%Y-%m-%d')
+
+
+WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+
+def short_date(d):
+    """date -> 'Sat 2027-02-20' (follows DATE_FORMAT)"""
+    return f'{WEEKDAYS[d.weekday()]} {d.strftime(DATE_FORMAT)}'
 
 
 def now_ms():
@@ -141,19 +197,59 @@ def now_ms():
 # Firebase and Discord I/O
 # ------------------------------------------------------------
 
-def get_json(path):
+_ID_TOKEN = None
+
+
+def bot_login():
+    """Signs in with the bot's Email/Password user; returns an ID token (None if no credentials are set)."""
+    global _ID_TOKEN
+    if not (FIREBASE_BOT_EMAIL and FIREBASE_BOT_PASSWORD):
+        return None
+    if _ID_TOKEN:
+        return _ID_TOKEN
+    url = f'{IDENTITY_URL}?key={FIREBASE_API_KEY}'
+    body = json.dumps({'email': FIREBASE_BOT_EMAIL, 'password': FIREBASE_BOT_PASSWORD,
+                       'returnSecureToken': True}).encode('utf-8')
+    req = urllib.request.Request(url, data=body, method='POST', headers=HEADERS_JSON)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as res:
+            _ID_TOKEN = json.loads(res.read().decode('utf-8'))['idToken']
+    except urllib.error.HTTPError as e:
+        try:
+            reason = json.loads(e.read().decode('utf-8'))['error']['message']
+        except Exception:
+            reason = f'HTTP {e.code}'
+        raise RuntimeError(f'Bot login to Firebase failed: {reason}') from None
+    return _ID_TOKEN
+
+
+def _fb_url(path):
     url = f'{FIREBASE_URL}/{path}.json'
-    req = urllib.request.Request(url, headers={'User-Agent': HEADERS_JSON['User-Agent']})
-    with urllib.request.urlopen(req, timeout=15) as res:
+    token = bot_login()
+    return f'{url}?auth={token}' if token else url
+
+
+def _fb_open(req, path):
+    try:
+        return urllib.request.urlopen(req, timeout=15)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise RuntimeError(f'Firebase rejected the request ({e.code}) at "{path}": '
+                               'check the rules and the bot login') from None
+        raise
+
+
+def get_json(path):
+    req = urllib.request.Request(_fb_url(path), headers={'User-Agent': HEADERS_JSON['User-Agent']})
+    with _fb_open(req, path) as res:
         raw = res.read().decode('utf-8')
         return json.loads(raw) if raw != 'null' else None
 
 
 def put_json(path, value):
-    url = f'{FIREBASE_URL}/{path}.json'
     data = json.dumps(value).encode('utf-8')
-    req = urllib.request.Request(url, data=data, method='PUT', headers=HEADERS_JSON)
-    with urllib.request.urlopen(req, timeout=15):
+    req = urllib.request.Request(_fb_url(path), data=data, method='PUT', headers=HEADERS_JSON)
+    with _fb_open(req, path):
         pass
 
 
@@ -307,6 +403,23 @@ def _dates_text(dates, limit=8):
     return text + (f' (+{len(dates) - limit} more)' if len(dates) > limit else '')
 
 
+def _candidate_days(flat):
+    """Days with at least QUIET_FREE_THRESHOLD free players and nobody busy."""
+    counts = {}
+    for (date, _), value in flat.items():
+        c = counts.setdefault(date, [0, 0])
+        if value == 'free':
+            c[0] += 1
+        elif value == 'busy':
+            c[1] += 1
+    return {d for d, (free, busy) in counts.items() if free >= QUIET_FREE_THRESHOLD and busy == 0}
+
+
+def change_touched_candidate_day(previous, current):
+    changed = {k[0] for k in set(previous) | set(current) if previous.get(k) != current.get(k)}
+    return bool(changed & (_candidate_days(previous) | _candidate_days(current)))
+
+
 def log_changes(previous, current):
     """Writes 'who did what' lines by comparing with the previous run."""
     events = {}   # (name, action) -> [dates]
@@ -362,6 +475,10 @@ def track_changes(root):
         return
 
     log_changes(previous, current)
+    if change_touched_candidate_day(previous, current):
+        state0 = read_state()
+        state0['hot_change'] = True      # cleared when the recap has been handled
+        write_state(state0)
 
     reasons = find_anomalies(previous, current, weird, unknown)
     if reasons:
@@ -396,6 +513,7 @@ def take_backup(kind):
         path = os.path.join(BACKUP_DIR, name)
         with gzip.open(path, 'wt', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False)
+        os.chmod(path, 0o600)     # may contain players' e-mail addresses (login version)
         files = sorted(x for x in os.listdir(BACKUP_DIR) if x.startswith(kind + '-'))
         stale = files[:-KEEP_BACKUPS[kind]]
         for old in stale:
@@ -419,11 +537,115 @@ def mark_done(last_edit_time, names):
     put_json('meta/last_notified_edit_time', last_edit_time)
     for n in names:
         put_json(f'meta/editors/{n}', None)
+    state = read_state()
+    if state.pop('hot_change', None) is not None:
+        write_state(state)
     take_backup('change')
 
 
-def run_reminder(days):
+def read_session_date():
+    """Reads the session date the GM confirmed (meta/session_date). Returns (date | None, warning | None).
+    Accepts 2027-02-20 and 20.2.2027."""
+    raw = get_json('meta/session_date')
+    if raw is None or str(raw).strip() == '':
+        return None, None
+    text = str(raw).strip().strip('"')
+    for fmt in ('%Y-%m-%d', '%d.%m.%Y'):
+        try:
+            return datetime.strptime(text, fmt).date(), None
+        except ValueError:
+            pass
+    return None, f'meta/session_date is not a valid date: "{raw}" (use the format 2027-02-20)'
+
+
+def session_reminder_text(session_date, days):
+    if days == 7:
+        when = 'in a week'
+    elif days == 1:
+        when = 'tomorrow'
+    else:
+        when = f'in {days} days'
+    return f'*The session is {when}: {short_date(session_date)}!*\n\n{CALENDAR_LINK}'
+
+
+def run_session_date(session_date):
+    """Announces a confirmed/changed session date and sends the reminders. Returns a status line for the log."""
+    now = now_local()
+    today = now.date()
+    if session_date < today:
+        return None   # session is over; run_reminder handles the quiet period
+
+    key = session_date.isoformat()
+
+    # Announce that the date was confirmed (once per date; a change is announced separately)
+    state = read_state()
+    if state.get('confirmed_session') != key:
+        old = state.get('confirmed_session')
+        old_date = None
+        if old:
+            try:
+                old_date = datetime.strptime(old, '%Y-%m-%d').date()
+            except ValueError:
+                pass
+        if old_date and old_date >= today:
+            message = SESSION_CHANGED_MESSAGE.format(date=short_date(session_date), old=short_date(old_date))
+        else:
+            message = SESSION_CONFIRMED_MESSAGE.format(date=short_date(session_date))
+        send_or_raise(ANNOUNCE_WEBHOOK, f'{message}\n\n{CALENDAR_LINK}', 'announce')
+        state['confirmed_session'] = key
+        write_state(state)
+        log(f'Session date confirmation announced: {short_date(session_date)}')
+
+    def due_time(n):
+        d = session_date - timedelta(days=n)
+        return datetime(d.year, d.month, d.day, SESSION_REMINDER_HOUR, 0, tzinfo=local_tz())
+
+    state = read_state()
+    sent = list(state.get('session_reminders', {}).get(key, []))
+    due = [n for n in sorted(SESSION_REMINDER_DAYS) if now >= due_time(n) and n not in sent]
+
+    fresh = [n for n in due if now - due_time(n) <= timedelta(hours=SESSION_REMINDER_MAX_LATE_H)]
+    result = None
+    if fresh:
+        n = min(fresh)   # if several are due at once, only the most recent one is sent
+        left = (session_date - today).days
+        send_or_raise(SCHEDULE_WEBHOOK, session_reminder_text(session_date, left))
+        reset_reminder_timer()
+        result = (f'Session reminder sent ({n} d before, session {short_date(session_date)}). '
+                  'General reminder timer reset')
+    elif due:
+        result = (f'Session reminder ({", ".join(str(n) for n in due)} d) skipped: '
+                  'its time had passed before the date was confirmed')
+    if due:
+        sent = sorted(set(sent) | set(due))
+        state['session_reminders'] = {key: sent}   # old sessions are forgotten at the same time
+        write_state(state)
+        if result:
+            log(result)
+
+    upcoming = [n for n in sorted(SESSION_REMINDER_DAYS, reverse=True) if n not in sent]
+    left = (session_date - today).days
+    text = f'Session {short_date(session_date)} ({left} d left).'
+    if upcoming:
+        e = due_time(upcoming[0])
+        return f'{text} Next reminder ({upcoming[0]} d before): {e.strftime(DATE_FORMAT)} at {SESSION_REMINDER_HOUR}:00'
+    return f'{text} All session reminders sent'
+
+
+def forget_session_date():
+    """If the GM clears meta/session_date, forget the announced date (a new confirmation is announced again)."""
+    state = read_state()
+    if state.pop('confirmed_session', None) is not None:
+        write_state(state)
+        log('Session date confirmation removed (meta/session_date is empty)')
+
+
+def run_reminder(days, session_date=None):
     """Returns the status line for the log (e.g. time left until the next reminder)."""
+    today_local = now_local().date()
+    if session_date and session_date >= today_local:
+        return f'General reminders paused: session date confirmed ({short_date(session_date)})'
+
     valid = [d for d in days if d['busy'] == 0]
     best = max(valid, key=lambda d: d['free'], default=None)
     if best and best['free'] >= ANNOUNCE_THRESHOLD:
@@ -432,10 +654,13 @@ def run_reminder(days):
     today = today_key()
     announced = get_json('announced') or {}
     past_sessions = sorted(k for k in announced.keys() if k < today)
+    if session_date and session_date < today_local:
+        # a confirmed session date that has passed: same quiet period as for announced dates
+        past_sessions = sorted(set(past_sessions) | {session_date.isoformat()})
     if past_sessions:
         last = past_sessions[-1]
         last_dt = datetime.strptime(last, '%Y-%m-%d').replace(tzinfo=timezone.utc)
-        days_since = (datetime.now(timezone.utc) - last_dt) / timedelta(days=1)
+        days_since = (now_local().astimezone(timezone.utc) - last_dt) / timedelta(days=1)
         if days_since < POST_SESSION_QUIET_DAYS:
             left = (POST_SESSION_QUIET_DAYS - days_since) * 24 * 3600 * 1000
             return f'Reminders paused after the {format_date(last)} session, resuming in {duration(left)}'
@@ -457,7 +682,7 @@ def run_reminder(days):
     return f'Reminder sent. Next reminder in: {duration(REMINDER_INTERVAL_MS)}'
 
 
-def run_recap(days, data):
+def run_recap(days, data, session_date=None):
     """Returns a status line for the log, or None if there is nothing to say."""
     last_edit_time = get_json('meta/last_edit_time')
     last_editor = get_json('meta/last_editor')
@@ -480,6 +705,15 @@ def run_recap(days, data):
         return 'Calendar is empty, no recap sent'
 
     candidates = best_days(days, MIN_FREE_FOR_RECAP)
+
+    announced_days = get_json('announced') or {}
+    found = bool(session_date) or any(d['free'] >= QUIET_FREE_THRESHOLD and announced_days.get(d['key'])
+                                      for d in candidates)
+    if found and not read_state().get('hot_change'):
+        mark_done(last_edit_time, names)
+        return (f'Recap skipped: a session date has been found and the edit did not touch a day '
+                f'with {QUIET_FREE_THRESHOLD} free players')
+
     if not candidates:
         send_or_raise(SCHEDULE_WEBHOOK, f'*{who} made some updates, go check it out!*\n\n{CALENDAR_LINK}')
         reset_reminder_timer()
@@ -548,10 +782,19 @@ def main():
     days = analyse_days(data)
 
     track_changes(root)
-    recap = run_recap(days, data)
+    session_date, warning = read_session_date()
+    if warning:
+        log(f'WARNING: {warning}')
+    recap = run_recap(days, data, session_date)
     if recap:
         log(recap)
-    log(run_reminder(days))
+    if session_date:
+        line = run_session_date(session_date)
+        if line:
+            log(line)
+    elif not warning:
+        forget_session_date()
+    log(run_reminder(days, session_date))
 
 
 if __name__ == '__main__':

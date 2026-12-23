@@ -16,3 +16,12 @@ jobs:
         run: python3 -m py_compile check.py
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Firebase rules (login version)
+        run: |
+          cd tools/login
+          node build_rules.js ../../database.rules.login.json
+          git diff --exit-code ../../database.rules.login.json
+          node test_rules.js ../../database.rules.login.json
